@@ -1,0 +1,1453 @@
+if not game:IsLoaded() then
+	game.Loaded:Wait()
+end
+
+-- // Benzersiz Oturum
+getgenv().MM2FarmSession = tick()
+local mySession = getgenv().MM2FarmSession
+
+-- // Servisler
+local CoreGui = game:GetService("CoreGui")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local LocalizationService = game:GetService("LocalizationService")
+local GuiService = game:GetService("GuiService")
+local Workspace = game:GetService("Workspace")
+
+-- // Eski GUI Temizliği
+for _, name in ipairs({"MM2FarmUI", "HazretiMM2_UI", "HazretiIntroGui"}) do
+	local old = CoreGui:FindFirstChild(name)
+	if old then old:Destroy() end
+end
+
+if LocalPlayer:FindFirstChild("PlayerGui") then
+	local old = LocalPlayer.PlayerGui:FindFirstChild("CustomUI")
+	if old then old:Destroy() end
+end
+
+-- // Dil Algılama
+local currentLang = "EN"
+pcall(function()
+	local loc = LocalPlayer.LocaleId or LocalizationService:GetAbridgedRobloxLocale()
+	if loc and loc:sub(1, 2):upper() == "TR" then currentLang = "TR" end
+end)
+
+local translations = {
+	TR = {
+		title = "HZ.FARM | MM2",
+		mainTab = "Farm",
+		miscTab = "Ayarlar",
+		themeTab = "Tema",
+		autoFarm = "Oto Coin Farm",
+		speed = "Farm Hızı",
+		warning = "25+ = Atılma Riski",
+		autoReset = "Oto Reset (Çanta Dolunca)",
+		underground = "Yeraltı Modu",
+		antiAfk = "Anti-AFK",
+		noclip = "Noclip",
+		coin = "Coin: ",
+		time = "Süre: ",
+		langStatus = "Dil: Türkçe",
+		themeTitle = "Tema Ayarları",
+		bgColor = "Arka Plan Rengi",
+		borderColor = "Kenarlık Rengi",
+		accentColor = "Vurgu Rengi",
+		transparency = "Şeffaflık",
+		blur = "Arka Plan Bulanıklığı",
+		presets = "Hazır Temalar",
+		presetDark = "Koyu",
+		presetPurple = "Mor",
+		presetRed = "Kırmızı",
+		presetBlue = "Mavi",
+		presetGreen = "Yeşil",
+		presetPink = "Pembe"
+	},
+	EN = {
+		title = "HZ.FARM | MM2",
+		mainTab = "Farm",
+		miscTab = "Settings",
+		themeTab = "Theme",
+		autoFarm = "Auto Coin Farm",
+		speed = "Farm Speed",
+		warning = "25+ = Kick Risk",
+		autoReset = "Auto Reset (Bag Full)",
+		underground = "Underground Mode",
+		antiAfk = "Anti-AFK",
+		noclip = "Noclip",
+		coin = "Coins: ",
+		time = "Time: ",
+		langStatus = "Lang: English",
+		themeTitle = "Theme Settings",
+		bgColor = "Background Color",
+		borderColor = "Border Color",
+		accentColor = "Accent Color",
+		transparency = "Transparency",
+		blur = "Background Blur",
+		presets = "Presets",
+		presetDark = "Dark",
+		presetPurple = "Purple",
+		presetRed = "Red",
+		presetBlue = "Blue",
+		presetGreen = "Green",
+		presetPink = "Pink"
+	}
+}
+
+local function L(key)
+	return translations[currentLang][key] or key
+end
+
+-- // İstatistik
+local totalCoins = 0
+local startTime = os.time()
+local targetUserId = LocalPlayer.UserId
+local targetUserName = LocalPlayer.Name
+
+-- // Farm Değişkenleri
+local autoFarmEnabled = false
+local farming = false
+local bag_full = false
+local start_position
+local farmSpeed = 20
+local autoResetEnabled = false
+local resetting = false
+local undergroundMode = false
+local noclipEnabled = false
+local noclipConnection = nil
+local stabilizeConnection = nil
+
+-- // Tema Değişkenleri
+local theme = {
+	bg = Color3.fromRGB(16, 20, 32),
+	bgLight = Color3.fromRGB(16, 20, 32),
+	bgLighter = Color3.fromRGB(255, 255, 255),
+	border = Color3.fromRGB(235, 242, 255),
+	accent = Color3.fromRGB(70, 200, 100),
+	text = Color3.fromRGB(245, 247, 252),
+	textDim = Color3.fromRGB(190, 197, 212),
+	transparency = 0.4
+}
+
+local themeElements = {}
+
+-- // Liquid Glass Yardımcıları
+local Lighting = game:GetService("Lighting")
+local GLASS_WHITE = Color3.fromRGB(255, 255, 255)
+local glassBlurEnabled = true
+
+-- Eski sürümden kalan tam ekran blur'u temizle
+local oldBlur = Lighting:FindFirstChild("HazretiGlassBlur")
+if oldBlur then oldBlur:Destroy() end
+
+-- Sadece arayüzün arkasını bulandıran cam: DepthOfField + Glass part
+do
+	local oldDof = Lighting:FindFirstChild("HazretiGlassDOF")
+	if oldDof then oldDof:Destroy() end
+	local oldCam = Workspace.CurrentCamera
+	if oldCam then
+		for _, n in ipairs({"HazretiGlassMid", "HazretiGlassTop", "HazretiGlassBot"}) do
+			local o = oldCam:FindFirstChild(n)
+			if o then o:Destroy() end
+		end
+	end
+end
+
+local glassDof = Instance.new("DepthOfFieldEffect")
+glassDof.Name = "HazretiGlassDOF"
+glassDof.FarIntensity = 0
+glassDof.FocusDistance = 51.6
+glassDof.InFocusRadius = 50
+glassDof.NearIntensity = 1
+glassDof.Enabled = false
+glassDof.Parent = Lighting
+
+local function makeGlassPart(name)
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.CastShadow = false
+	p.Locked = true
+	p.Material = Enum.Material.Glass
+	p.Transparency = 0.99
+	p.Size = Vector3.new(0.1, 0.1, 0.001)
+	return p
+end
+
+local glassMid = makeGlassPart("HazretiGlassMid")
+local glassTop = makeGlassPart("HazretiGlassTop")
+local glassBot = makeGlassPart("HazretiGlassBot")
+local glassActive = false
+
+local function setGlassBlur(on)
+	glassActive = (on and glassBlurEnabled) and true or false
+end
+
+-- Kenarda parlayan ince cam çizgisi (sol üst + sağ alt yansıma)
+local function glassRim(stroke, strong)
+	stroke.Transparency = 0
+	local g = Instance.new("UIGradient")
+	g.Rotation = 50
+	g.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, strong and 0.1 or 0.4),
+		NumberSequenceKeypoint.new(0.3, 0.82),
+		NumberSequenceKeypoint.new(0.7, 0.82),
+		NumberSequenceKeypoint.new(1, strong and 0.3 or 0.55),
+	})
+	g.Parent = stroke
+end
+
+-- Yüzeyde yumuşak ışık yansıması
+local function glassSheen(frame, radius)
+	local sheen = Instance.new("Frame")
+	sheen.Name = "Sheen"
+	sheen.Size = UDim2.new(1, 0, 1, 0)
+	sheen.BackgroundColor3 = GLASS_WHITE
+	sheen.BorderSizePixel = 0
+	sheen.ZIndex = 0
+	local c = Instance.new("UICorner")
+	c.CornerRadius = radius
+	c.Parent = sheen
+	local g = Instance.new("UIGradient")
+	g.Rotation = 62
+	g.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.76),
+		NumberSequenceKeypoint.new(0.45, 0.95),
+		NumberSequenceKeypoint.new(1, 0.88),
+	})
+	g.Parent = sheen
+	sheen.Parent = frame
+	return sheen
+end
+
+local function hairline(parent, size, pos)
+	local l = Instance.new("Frame")
+	l.Size = size
+	l.Position = pos
+	l.BackgroundColor3 = GLASS_WHITE
+	l.BackgroundTransparency = 0.88
+	l.BorderSizePixel = 0
+	l.Parent = parent
+	return l
+end
+
+-- ============================================================
+-- KARAKTER STABİLİZASYON SİSTEMİ
+-- ============================================================
+local function getHRP()
+	local char = LocalPlayer.Character
+	return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function getHumanoid()
+	local char = LocalPlayer.Character
+	return char and char:FindFirstChildOfClass("Humanoid")
+end
+
+local function stabilizeCharacter()
+	local char = LocalPlayer.Character
+	if not char then return end
+	local hrp = getHRP()
+	local hum = getHumanoid()
+	if not hrp or not hum then return end
+
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+	hrp.Velocity = Vector3.zero
+	hrp.RotVelocity = Vector3.zero
+
+	for _, part in pairs(char:GetDescendants()) do
+		if part:IsA("BasePart") then
+			part.AssemblyLinearVelocity = Vector3.zero
+			part.AssemblyAngularVelocity = Vector3.zero
+			part.Velocity = Vector3.zero
+			part.RotVelocity = Vector3.zero
+		end
+	end
+
+	hum.AutoRotate = false
+	hum.WalkSpeed = 0
+	hum.JumpPower = 0
+	hum.PlatformStand = true
+	hum.Sit = false
+
+	local camera = Workspace.CurrentCamera
+	if camera and camera.CameraSubject ~= hum then
+		camera.CameraSubject = hum
+	end
+end
+
+local function unStabilizeCharacter()
+	local hum = getHumanoid()
+	if not hum then return end
+	hum.AutoRotate = true
+	hum.WalkSpeed = 16
+	hum.JumpPower = 50
+	hum.PlatformStand = false
+end
+
+local function startStabilization()
+	if stabilizeConnection then return end
+	stabilizeConnection = RunService.Heartbeat:Connect(function()
+		if getgenv().MM2FarmSession ~= mySession then
+			stabilizeConnection:Disconnect()
+			stabilizeConnection = nil
+			return
+		end
+		if noclipEnabled or (autoFarmEnabled and farming) then
+			stabilizeCharacter()
+		end
+	end)
+end
+
+local function stopStabilization()
+	if stabilizeConnection then
+		stabilizeConnection:Disconnect()
+		stabilizeConnection = nil
+	end
+	unStabilizeCharacter()
+end
+
+-- ============================================================
+-- AÇILIŞ ANİMASYONU — TÜM EKRANI KAPSAR
+-- ============================================================
+local IntroGui = Instance.new("ScreenGui")
+IntroGui.Name = "HazretiIntroGui"
+IntroGui.ResetOnSpawn = false
+IntroGui.ZIndexBehavior = Enum.ZIndexBehavior.Global
+IntroGui.DisplayOrder = 999999
+IntroGui.IgnoreGuiInset = true
+IntroGui.Parent = CoreGui
+
+local IntroFrame = Instance.new("Frame")
+IntroFrame.Name = "Intro"
+IntroFrame.Parent = IntroGui
+IntroFrame.BackgroundColor3 = Color3.fromRGB(5, 5, 8)
+IntroFrame.Size = UDim2.new(1, 0, 1, 0)
+IntroFrame.BorderSizePixel = 0
+IntroFrame.ZIndex = 100
+
+local IntroText = Instance.new("TextLabel", IntroFrame)
+IntroText.Size = UDim2.new(1, 0, 1, 0)
+IntroText.BackgroundTransparency = 1
+IntroText.Font = Enum.Font.GothamBlack
+IntroText.Text = "HAZRETİ"
+IntroText.TextColor3 = Color3.fromRGB(255, 255, 255)
+IntroText.TextSize = 72
+IntroText.TextTransparency = 1
+IntroText.ZIndex = 101
+
+local IntroGlow = Instance.new("TextLabel", IntroFrame)
+IntroGlow.Size = UDim2.new(1, 0, 1, 0)
+IntroGlow.BackgroundTransparency = 1
+IntroGlow.Font = Enum.Font.GothamBlack
+IntroGlow.Text = "HAZRETİ"
+IntroGlow.TextColor3 = Color3.fromRGB(70, 200, 100)
+IntroGlow.TextSize = 72
+IntroGlow.TextTransparency = 1
+IntroGlow.ZIndex = 100
+IntroGlow.Position = UDim2.new(0, 0, 0, 2)
+
+local IntroSub = Instance.new("TextLabel", IntroFrame)
+IntroSub.Size = UDim2.new(1, 0, 0, 20)
+IntroSub.Position = UDim2.new(0, 0, 0.55, 0)
+IntroSub.BackgroundTransparency = 1
+IntroSub.Font = Enum.Font.Gotham
+IntroSub.Text = "HZ.FARM"
+IntroSub.TextColor3 = Color3.fromRGB(150, 150, 160)
+IntroSub.TextSize = 14
+IntroSub.TextTransparency = 1
+IntroSub.ZIndex = 101
+
+local IntroBar = Instance.new("Frame", IntroFrame)
+IntroBar.Size = UDim2.new(0, 0, 0, 2)
+IntroBar.Position = UDim2.new(0.5, 0, 0.62, 0)
+IntroBar.AnchorPoint = Vector2.new(0.5, 0)
+IntroBar.BackgroundColor3 = Color3.fromRGB(70, 200, 100)
+IntroBar.BorderSizePixel = 0
+IntroBar.ZIndex = 101
+
+task.spawn(function()
+	TweenService:Create(IntroText, TweenInfo.new(0.8), {TextTransparency = 0}):Play()
+	TweenService:Create(IntroGlow, TweenInfo.new(0.8), {TextTransparency = 0.6}):Play()
+	TweenService:Create(IntroSub, TweenInfo.new(0.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, false, 0.3), {TextTransparency = 0}):Play()
+	task.wait(0.5)
+	TweenService:Create(IntroBar, TweenInfo.new(1.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = UDim2.new(0, 200, 0, 2)}):Play()
+	task.wait(1.8)
+	TweenService:Create(IntroText, TweenInfo.new(0.6), {TextTransparency = 1}):Play()
+	TweenService:Create(IntroGlow, TweenInfo.new(0.6), {TextTransparency = 1}):Play()
+	TweenService:Create(IntroSub, TweenInfo.new(0.6), {TextTransparency = 1}):Play()
+	TweenService:Create(IntroBar, TweenInfo.new(0.6), {BackgroundTransparency = 1}):Play()
+	TweenService:Create(IntroFrame, TweenInfo.new(0.8), {BackgroundTransparency = 1}):Play()
+	task.wait(1)
+	IntroGui:Destroy()
+end)
+
+-- ============================================================
+-- ANA ARAYÜZ
+-- ============================================================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "MM2FarmUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = CoreGui
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Parent = ScreenGui
+MainFrame.BackgroundColor3 = theme.bg
+MainFrame.BackgroundTransparency = theme.transparency
+MainFrame.BorderSizePixel = 0
+MainFrame.Size = UDim2.new(0, 520, 0, 340)
+MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+MainFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+MainFrame.ClipsDescendants = true
+MainFrame.Visible = false
+
+task.delay(2.2, function()
+	MainFrame.Visible = true
+	TweenService:Create(MainFrame, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = UDim2.new(0, 520, 0, 340)
+	}):Play()
+end)
+
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 22)
+glassSheen(MainFrame, UDim.new(0, 22))
+
+local MainStroke = Instance.new("UIStroke", MainFrame)
+MainStroke.Color = theme.border
+MainStroke.Thickness = 1.5
+glassRim(MainStroke, true)
+table.insert(themeElements, {obj = MainStroke, prop = "Color", key = "border"})
+
+-- Cam parçalarını MainFrame'in ekrandaki konumuna hizala (köşeler için 3 parça)
+local GLASS_DEPTH = 0.2
+local GLASS_CORNER = 16
+local glassConn
+glassConn = RunService.RenderStepped:Connect(function()
+	if getgenv().MM2FarmSession ~= mySession then
+		glassConn:Disconnect()
+		glassMid:Destroy()
+		glassTop:Destroy()
+		glassBot:Destroy()
+		glassDof:Destroy()
+		return
+	end
+
+	local cam = Workspace.CurrentCamera
+	local show = glassActive and MainFrame.Visible and cam ~= nil
+	glassDof.Enabled = show
+
+	if not show then
+		if glassMid.Parent then
+			glassMid.Parent = nil
+			glassTop.Parent = nil
+			glassBot.Parent = nil
+		end
+		return
+	end
+
+	local vp = cam.ViewportSize
+	local h = 2 * GLASS_DEPTH * math.tan(math.rad(cam.FieldOfView) / 2)
+	local w = h * (vp.X / vp.Y)
+	local pos, size = MainFrame.AbsolutePosition, MainFrame.AbsoluteSize
+
+	local cx = (pos.X + size.X / 2) / vp.X - 0.5
+	local cy = (pos.Y + size.Y / 2) / vp.Y - 0.5
+	local sx, sy = size.X / vp.X * w, size.Y / vp.Y * h
+	local rx, ry = GLASS_CORNER / vp.X * w, GLASS_CORNER / vp.Y * h
+
+	local base = cam.CFrame * CFrame.new(cx * w, -cy * h, -GLASS_DEPTH)
+
+	glassMid.Size = Vector3.new(sx, math.max(sy - 2 * ry, 0.0005), 0.001)
+	glassMid.CFrame = base
+
+	local stripW = math.max(sx - 2 * rx, 0.0005)
+	glassTop.Size = Vector3.new(stripW, ry, 0.001)
+	glassTop.CFrame = base * CFrame.new(0, sy / 2 - ry / 2, 0)
+	glassBot.Size = Vector3.new(stripW, ry, 0.001)
+	glassBot.CFrame = base * CFrame.new(0, -(sy / 2 - ry / 2), 0)
+
+	if glassMid.Parent ~= cam then
+		glassMid.Parent = cam
+		glassTop.Parent = cam
+		glassBot.Parent = cam
+	end
+end)
+
+-- Üst Bar
+local TopBar = Instance.new("Frame", MainFrame)
+TopBar.Name = "TopBar"
+TopBar.Size = UDim2.new(1, 0, 0, 38)
+TopBar.BackgroundColor3 = theme.bgLight
+TopBar.BackgroundTransparency = 1
+TopBar.BorderSizePixel = 0
+table.insert(themeElements, {obj = TopBar, prop = "BackgroundColor3", key = "bgLight"})
+
+Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 12)
+local TopBarFix = Instance.new("Frame", TopBar)
+TopBarFix.Size = UDim2.new(1, 0, 0, 12)
+TopBarFix.Position = UDim2.new(0, 0, 1, -12)
+TopBarFix.BackgroundColor3 = theme.bgLight
+TopBarFix.BackgroundTransparency = 1
+TopBarFix.BorderSizePixel = 0
+table.insert(themeElements, {obj = TopBarFix, prop = "BackgroundColor3", key = "bgLight"})
+
+local Title = Instance.new("TextLabel", TopBar)
+Title.BackgroundTransparency = 1
+Title.Position = UDim2.new(0, 15, 0, 0)
+Title.Size = UDim2.new(0, 300, 1, 0)
+Title.Font = Enum.Font.GothamBold
+Title.Text = L("title")
+Title.TextColor3 = theme.text
+Title.TextSize = 14
+Title.TextXAlignment = Enum.TextXAlignment.Left
+table.insert(themeElements, {obj = Title, prop = "TextColor3", key = "text"})
+
+local LangLabel = Instance.new("TextLabel", TopBar)
+LangLabel.BackgroundTransparency = 1
+LangLabel.Position = UDim2.new(1, -110, 0, 0)
+LangLabel.Size = UDim2.new(0, 100, 1, 0)
+LangLabel.Font = Enum.Font.Gotham
+LangLabel.Text = L("langStatus")
+LangLabel.TextColor3 = theme.textDim
+LangLabel.TextSize = 10
+LangLabel.TextXAlignment = Enum.TextXAlignment.Right
+table.insert(themeElements, {obj = LangLabel, prop = "TextColor3", key = "textDim"})
+hairline(TopBar, UDim2.new(1, -28, 0, 1), UDim2.new(0, 14, 1, -1))
+
+-- Sol Sekme Çubuğu
+local Sidebar = Instance.new("Frame", MainFrame)
+Sidebar.Name = "Sidebar"
+Sidebar.Size = UDim2.new(0, 50, 1, -38)
+Sidebar.Position = UDim2.new(0, 0, 0, 38)
+Sidebar.BackgroundColor3 = theme.bgLight
+Sidebar.BackgroundTransparency = 1
+Sidebar.BorderSizePixel = 0
+table.insert(themeElements, {obj = Sidebar, prop = "BackgroundColor3", key = "bgLight"})
+
+Instance.new("UICorner", Sidebar).CornerRadius = UDim.new(0, 0)
+
+local SidebarStroke = Instance.new("UIStroke", Sidebar)
+SidebarStroke.Color = theme.border
+SidebarStroke.Thickness = 1
+SidebarStroke.Transparency = 1
+table.insert(themeElements, {obj = SidebarStroke, prop = "Color", key = "border"})
+hairline(Sidebar, UDim2.new(0, 1, 1, -20), UDim2.new(1, -1, 0, 10))
+
+-- Sekme Butonları
+local tabButtons = {}
+local function createTabBtn(name, text, yPos)
+	local btn = Instance.new("TextButton", Sidebar)
+	btn.Size = UDim2.new(1, -8, 0, 36)
+	btn.Position = UDim2.new(0, 4, 0, yPos)
+	btn.BackgroundColor3 = GLASS_WHITE
+	btn.BackgroundTransparency = (name == "Farm") and 0.8 or 1
+	btn.BorderSizePixel = 0
+	btn.Text = text
+	btn.TextColor3 = (name == "Farm") and Color3.fromRGB(255, 255, 255) or theme.textDim
+	btn.TextSize = 11
+	btn.Font = Enum.Font.GothamBold
+	btn.Name = name .. "Tab"
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 12)
+	local rim = Instance.new("UIStroke", btn)
+	rim.Name = "Rim"
+	rim.Thickness = 1
+	rim.Color = GLASS_WHITE
+	glassRim(rim)
+	rim.Enabled = (name == "Farm")
+	return btn
+end
+
+local MainTabBtn = createTabBtn("Farm", L("mainTab"), 10)
+local MiscTabBtn = createTabBtn("Misc", L("miscTab"), 52)
+local ThemeTabBtn = createTabBtn("Theme", L("themeTab"), 94)
+
+tabButtons = {MainTabBtn, MiscTabBtn, ThemeTabBtn}
+
+-- İçerik Alanı
+local ContentFrame = Instance.new("Frame", MainFrame)
+ContentFrame.Size = UDim2.new(1, -50, 1, -88)
+ContentFrame.Position = UDim2.new(0, 50, 0, 38)
+ContentFrame.BackgroundTransparency = 1
+
+local function createPage(name, visible)
+	local page = Instance.new("ScrollingFrame", ContentFrame)
+	page.Name = name
+	page.Size = UDim2.new(1, -10, 1, -5)
+	page.Position = UDim2.new(0, 5, 0, 5)
+	page.BackgroundTransparency = 1
+	page.BorderSizePixel = 0
+	page.ScrollBarThickness = 3
+	page.ScrollBarImageTransparency = 0.6
+	page.ScrollBarImageColor3 = Color3.fromRGB(255, 255, 255)
+	page.CanvasSize = UDim2.new(0, 0, 0, 0)
+	page.Visible = visible
+
+	local list = Instance.new("UIListLayout", page)
+	list.SortOrder = Enum.SortOrder.LayoutOrder
+	list.Padding = UDim.new(0, 8)
+	list.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		page.CanvasSize = UDim2.new(0, 0, 0, list.AbsoluteContentSize.Y + 10)
+	end)
+	return page
+end
+
+local MainContent = createPage("MainContent", true)
+local MiscContent = createPage("MiscContent", false)
+local ThemeContent = createPage("ThemeContent", false)
+
+-- Sekme Değiştirme
+local function switchTab(tabName)
+	local contents = {Farm = MainContent, Misc = MiscContent, Theme = ThemeContent}
+	for _, btn in ipairs(tabButtons) do
+		local active = (btn.Name == tabName .. "Tab")
+		TweenService:Create(btn, TweenInfo.new(0.2), {
+			BackgroundTransparency = active and 0.8 or 1,
+			TextColor3 = active and Color3.fromRGB(255, 255, 255) or theme.textDim
+		}):Play()
+		local rim = btn:FindFirstChild("Rim")
+		if rim then rim.Enabled = active end
+	end
+	for name, frame in pairs(contents) do
+		frame.Visible = (name == tabName)
+	end
+end
+
+MainTabBtn.MouseButton1Click:Connect(function() switchTab("Farm") end)
+MiscTabBtn.MouseButton1Click:Connect(function() switchTab("Misc") end)
+ThemeTabBtn.MouseButton1Click:Connect(function() switchTab("Theme") end)
+
+-- ============================================================
+-- TEMA UYGULAMA
+-- ============================================================
+local function applyTheme()
+	for _, item in ipairs(themeElements) do
+		if item.obj and item.obj.Parent then
+			item.obj[item.prop] = theme[item.key]
+		end
+	end
+	MainFrame.BackgroundColor3 = theme.bg
+	MainFrame.BackgroundTransparency = theme.transparency
+	TopBar.BackgroundColor3 = theme.bgLight
+	TopBarFix.BackgroundColor3 = theme.bgLight
+	Sidebar.BackgroundColor3 = theme.bgLight
+	SidebarStroke.Color = theme.border
+	MainStroke.Color = theme.border
+	Title.TextColor3 = theme.text
+	LangLabel.TextColor3 = theme.textDim
+end
+
+-- ============================================================
+-- MODERN TOGGLE
+-- ============================================================
+local toggles = {}
+
+local function createCard(parent, height)
+	local card = Instance.new("Frame")
+	card.Parent = parent
+	card.Size = UDim2.new(1, -10, 0, height)
+	card.BackgroundColor3 = theme.bgLighter
+	card.BackgroundTransparency = 0.86
+	card.BorderSizePixel = 0
+	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 12)
+	table.insert(themeElements, {obj = card, prop = "BackgroundColor3", key = "bgLighter"})
+
+	local stroke = Instance.new("UIStroke", card)
+	stroke.Color = theme.border
+	stroke.Thickness = 1
+	glassRim(stroke)
+	table.insert(themeElements, {obj = stroke, prop = "Color", key = "border"})
+	return card
+end
+
+local function createToggle(parent, name, text, callback, default)
+	local TFrame = createCard(parent, 36)
+
+	local TText = Instance.new("TextLabel", TFrame)
+	TText.Size = UDim2.new(1, -70, 1, 0)
+	TText.Position = UDim2.new(0, 12, 0, 0)
+	TText.BackgroundTransparency = 1
+	TText.Font = Enum.Font.GothamMedium
+	TText.Text = text
+	TText.TextColor3 = Color3.fromRGB(200, 200, 200)
+	TText.TextSize = 12
+	TText.TextXAlignment = Enum.TextXAlignment.Left
+
+	local SwitchBg = Instance.new("Frame", TFrame)
+	SwitchBg.Size = UDim2.new(0, 38, 0, 20)
+	SwitchBg.Position = UDim2.new(1, -48, 0.5, -10)
+	SwitchBg.BackgroundColor3 = GLASS_WHITE
+	SwitchBg.BackgroundTransparency = 0.75
+	SwitchBg.BorderSizePixel = 0
+	Instance.new("UICorner", SwitchBg).CornerRadius = UDim.new(1, 0)
+	local SwStroke = Instance.new("UIStroke", SwitchBg)
+	SwStroke.Color = GLASS_WHITE
+	SwStroke.Thickness = 1
+	SwStroke.Transparency = 0.65
+
+	local SwitchCircle = Instance.new("Frame", SwitchBg)
+	SwitchCircle.Size = UDim2.new(0, 16, 0, 16)
+	SwitchCircle.Position = UDim2.new(0, 2, 0, 2)
+	SwitchCircle.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	SwitchCircle.BorderSizePixel = 0
+	Instance.new("UICorner", SwitchCircle).CornerRadius = UDim.new(1, 0)
+
+	local Btn = Instance.new("TextButton", TFrame)
+	Btn.Size = UDim2.new(1, 0, 1, 0)
+	Btn.BackgroundTransparency = 1
+	Btn.Text = ""
+
+	local state = (default == true)
+	toggles[name] = state
+	if state then
+		SwitchBg.BackgroundColor3 = theme.accent
+		SwitchBg.BackgroundTransparency = 0.15
+		SwitchCircle.Position = UDim2.new(0, 20, 0, 2)
+		TText.TextColor3 = Color3.fromRGB(255, 255, 255)
+	end
+
+	Btn.MouseButton1Click:Connect(function()
+		state = not state
+		toggles[name] = state
+
+		local goalBg = state and theme.accent or GLASS_WHITE
+		local goalPos = state and UDim2.new(0, 20, 0, 2) or UDim2.new(0, 2, 0, 2)
+
+		TweenService:Create(SwitchBg, TweenInfo.new(0.2), {BackgroundColor3 = goalBg, BackgroundTransparency = state and 0.15 or 0.75}):Play()
+		TweenService:Create(SwitchCircle, TweenInfo.new(0.2), {Position = goalPos}):Play()
+		TText.TextColor3 = state and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(180, 180, 180)
+
+		if callback then callback(state) end
+	end)
+
+	return TFrame
+end
+
+-- ============================================================
+-- INPUT OLUŞTURUCU
+-- ============================================================
+local function createInput(parent, text, defaultText, callback)
+	local IFrame = createCard(parent, 52)
+
+	local IText = Instance.new("TextLabel", IFrame)
+	IText.Size = UDim2.new(1, -16, 0, 16)
+	IText.Position = UDim2.new(0, 10, 0, 6)
+	IText.BackgroundTransparency = 1
+	IText.Font = Enum.Font.GothamMedium
+	IText.Text = text
+	IText.TextColor3 = Color3.fromRGB(160, 160, 170)
+	IText.TextSize = 11
+	IText.TextXAlignment = Enum.TextXAlignment.Left
+
+	local TextBox = Instance.new("TextBox", IFrame)
+	TextBox.Size = UDim2.new(1, -20, 0, 22)
+	TextBox.Position = UDim2.new(0, 10, 0, 24)
+	TextBox.BackgroundColor3 = GLASS_WHITE
+	TextBox.BackgroundTransparency = 0.9
+	TextBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+	TextBox.Font = Enum.Font.Gotham
+	TextBox.TextSize = 11
+	TextBox.Text = defaultText
+	TextBox.ClearTextOnFocus = false
+	TextBox.BorderSizePixel = 0
+	Instance.new("UICorner", TextBox).CornerRadius = UDim.new(0, 9)
+
+	local TBStroke = Instance.new("UIStroke", TextBox)
+	TBStroke.Color = GLASS_WHITE
+	TBStroke.Thickness = 1
+	TBStroke.Transparency = 0.75
+
+	TextBox.FocusLost:Connect(function()
+		if callback then callback(TextBox.Text) end
+	end)
+
+	return IFrame, TextBox
+end
+
+-- ============================================================
+-- RENK PICKER
+-- ============================================================
+local function createColorPicker(parent, labelText, colorKey, defaultColor, palette)
+	local frame = createCard(parent, 40)
+
+	local lbl = Instance.new("TextLabel", frame)
+	lbl.Size = UDim2.new(0.6, 0, 1, 0)
+	lbl.Position = UDim2.new(0, 12, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Enum.Font.GothamMedium
+	lbl.Text = labelText
+	lbl.TextColor3 = Color3.fromRGB(200, 200, 200)
+	lbl.TextSize = 12
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+
+	local preview = Instance.new("Frame", frame)
+	preview.Size = UDim2.new(0, 28, 0, 28)
+	preview.Position = UDim2.new(1, -40, 0.5, -14)
+	preview.BackgroundColor3 = defaultColor
+	preview.BorderSizePixel = 0
+	Instance.new("UICorner", preview).CornerRadius = UDim.new(1, 0)
+
+	local previewStroke = Instance.new("UIStroke", preview)
+	previewStroke.Color = Color3.fromRGB(255, 255, 255)
+	previewStroke.Thickness = 1.5
+	previewStroke.Transparency = 0.5
+
+	local btn = Instance.new("TextButton", frame)
+	btn.Size = UDim2.new(1, 0, 1, 0)
+	btn.BackgroundTransparency = 1
+	btn.Text = ""
+
+	btn.MouseButton1Click:Connect(function()
+		local current = preview.BackgroundColor3
+		local nextIdx = 1
+		for i, c in ipairs(palette) do
+			if math.abs(c.R - current.R) < 0.01 and math.abs(c.G - current.G) < 0.01 and math.abs(c.B - current.B) < 0.01 then
+				nextIdx = (i % #palette) + 1
+				break
+			end
+		end
+		local newColor = palette[nextIdx]
+		preview.BackgroundColor3 = newColor
+		theme[colorKey] = newColor
+		applyTheme()
+	end)
+
+	return frame
+end
+
+-- ============================================================
+-- PRESET BUTON
+-- ============================================================
+local function createPresetBtn(parent, text, presetData, xPos, yPos)
+	local btn = Instance.new("TextButton")
+	btn.Parent = parent
+	btn.Size = UDim2.new(0.3, -6, 0, 32)
+	btn.Position = UDim2.new(xPos, 0, 0, yPos)
+	btn.BackgroundColor3 = presetData.bg
+	btn.BackgroundTransparency = 0.55
+	btn.BorderSizePixel = 0
+	btn.Text = text
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.TextSize = 11
+	btn.Font = Enum.Font.GothamBold
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
+
+	local pStroke = Instance.new("UIStroke", btn)
+	pStroke.Color = presetData.border
+	pStroke.Thickness = 1.2
+	glassRim(pStroke)
+
+	btn.MouseButton1Click:Connect(function()
+		theme.bg = presetData.bg
+		theme.bgLight = presetData.bgLight
+		theme.bgLighter = presetData.bgLighter
+		theme.border = presetData.border
+		theme.accent = presetData.accent
+		applyTheme()
+	end)
+
+	return btn
+end
+
+-- ============================================================
+-- ANA SAYFA ELEMANLARI
+-- ============================================================
+createToggle(MainContent, "AutoFarm", L("autoFarm"), function(state)
+	autoFarmEnabled = state
+	if state then
+		startStabilization()
+	else
+		if not noclipEnabled then
+			stopStabilization()
+		end
+	end
+end)
+
+createToggle(MainContent, "Underground", L("underground"), function(state)
+	undergroundMode = state
+end)
+
+createToggle(MainContent, "AutoReset", L("autoReset"), function(state)
+	autoResetEnabled = state
+end)
+
+local speedInputFrame, speedBox
+speedInputFrame, speedBox = createInput(MainContent, L("speed"), tostring(farmSpeed), function(val)
+	local num = tonumber(val)
+	if num then
+		farmSpeed = math.clamp(num, 1, 50)
+		speedBox.Text = tostring(farmSpeed)
+	end
+end)
+
+local WarningLabel = Instance.new("TextLabel", MainContent)
+WarningLabel.Size = UDim2.new(1, -10, 0, 16)
+WarningLabel.BackgroundTransparency = 1
+WarningLabel.Font = Enum.Font.Gotham
+WarningLabel.Text = "⚠️ " .. L("warning")
+WarningLabel.TextColor3 = Color3.fromRGB(255, 180, 50)
+WarningLabel.TextSize = 10
+WarningLabel.TextXAlignment = Enum.TextXAlignment.Center
+
+-- ============================================================
+-- DİĞER SAYFA ELEMANLARI
+-- ============================================================
+createToggle(MiscContent, "AntiAFK", L("antiAfk"), function(state)
+	if state then
+		pcall(function()
+			loadstring(game:HttpGet("https://raw.githubusercontent.com/nahsqn/scripts/refs/heads/main/antiafk"))()
+		end)
+	end
+end)
+
+createToggle(MiscContent, "Noclip", L("noclip"), function(state)
+	noclipEnabled = state
+	if state then
+		startStabilization()
+		noclipConnection = RunService.Stepped:Connect(function()
+			if getgenv().MM2FarmSession ~= mySession then return end
+			local char = LocalPlayer.Character
+			if char then
+				for _, part in pairs(char:GetDescendants()) do
+					if part:IsA("BasePart") then
+						part.CanCollide = false
+					end
+				end
+			end
+		end)
+	else
+		if noclipConnection then
+			noclipConnection:Disconnect()
+			noclipConnection = nil
+		end
+		if not autoFarmEnabled then
+			stopStabilization()
+		end
+	end
+end)
+
+-- ============================================================
+-- TEMA SAYFA ELEMANLARI
+-- ============================================================
+local ThemeTitle = Instance.new("TextLabel", ThemeContent)
+ThemeTitle.Size = UDim2.new(1, -10, 0, 20)
+ThemeTitle.BackgroundTransparency = 1
+ThemeTitle.Font = Enum.Font.GothamBold
+ThemeTitle.Text = L("themeTitle")
+ThemeTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
+ThemeTitle.TextSize = 13
+ThemeTitle.TextXAlignment = Enum.TextXAlignment.Left
+
+createColorPicker(ThemeContent, L("bgColor"), "bg", theme.bg, {
+	Color3.fromRGB(16, 20, 32), Color3.fromRGB(34, 16, 56), Color3.fromRGB(52, 14, 18),
+	Color3.fromRGB(10, 24, 52), Color3.fromRGB(10, 38, 26), Color3.fromRGB(52, 14, 38), Color3.fromRGB(40, 34, 10),
+})
+createColorPicker(ThemeContent, L("borderColor"), "border", theme.border, {
+	Color3.fromRGB(235, 242, 255), Color3.fromRGB(205, 170, 255), Color3.fromRGB(255, 160, 160),
+	Color3.fromRGB(160, 205, 255), Color3.fromRGB(160, 255, 200), Color3.fromRGB(255, 170, 220), Color3.fromRGB(255, 225, 150),
+})
+createColorPicker(ThemeContent, L("accentColor"), "accent", theme.accent, {
+	Color3.fromRGB(70, 200, 100), Color3.fromRGB(180, 100, 255), Color3.fromRGB(255, 60, 60),
+	Color3.fromRGB(60, 150, 255), Color3.fromRGB(80, 220, 120), Color3.fromRGB(255, 100, 180), Color3.fromRGB(255, 200, 60),
+})
+
+createToggle(ThemeContent, "GlassBlur", L("blur"), function(state)
+	glassBlurEnabled = state
+	setGlassBlur(MainFrame.Visible)
+end, true)
+
+local TransFrame = createCard(ThemeContent, 40)
+
+local TransLbl = Instance.new("TextLabel", TransFrame)
+TransLbl.Size = UDim2.new(0.5, 0, 1, 0)
+TransLbl.Position = UDim2.new(0, 12, 0, 0)
+TransLbl.BackgroundTransparency = 1
+TransLbl.Font = Enum.Font.GothamMedium
+TransLbl.Text = L("transparency")
+TransLbl.TextColor3 = Color3.fromRGB(200, 200, 200)
+TransLbl.TextSize = 12
+TransLbl.TextXAlignment = Enum.TextXAlignment.Left
+
+local TransVal = Instance.new("TextLabel", TransFrame)
+TransVal.Size = UDim2.new(0, 40, 1, 0)
+TransVal.Position = UDim2.new(1, -50, 0, 0)
+TransVal.BackgroundTransparency = 1
+TransVal.Font = Enum.Font.GothamBold
+TransVal.Text = "60%"
+TransVal.TextColor3 = Color3.fromRGB(255, 255, 255)
+TransVal.TextSize = 11
+
+local TransSlider = Instance.new("TextButton", TransFrame)
+TransSlider.Size = UDim2.new(0, 80, 0, 6)
+TransSlider.Position = UDim2.new(0.5, 10, 0.5, -3)
+TransSlider.BackgroundColor3 = GLASS_WHITE
+TransSlider.BackgroundTransparency = 0.75
+TransSlider.BorderSizePixel = 0
+TransSlider.Text = ""
+Instance.new("UICorner", TransSlider).CornerRadius = UDim.new(1, 0)
+
+local TransFill = Instance.new("Frame", TransSlider)
+TransFill.Size = UDim2.new(0.6, 0, 1, 0)
+TransFill.BackgroundColor3 = theme.accent
+TransFill.BorderSizePixel = 0
+Instance.new("UICorner", TransFill).CornerRadius = UDim.new(1, 0)
+
+local TransKnob = Instance.new("Frame", TransSlider)
+TransKnob.Size = UDim2.new(0, 12, 0, 12)
+TransKnob.Position = UDim2.new(0.6, -6, 0.5, -6)
+TransKnob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+TransKnob.BorderSizePixel = 0
+Instance.new("UICorner", TransKnob).CornerRadius = UDim.new(1, 0)
+
+local draggingSlider = false
+TransSlider.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		draggingSlider = true
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if draggingSlider and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local pos = math.clamp((input.Position.X - TransSlider.AbsolutePosition.X) / TransSlider.AbsoluteSize.X, 0, 1)
+		TransFill.Size = UDim2.new(pos, 0, 1, 0)
+		TransKnob.Position = UDim2.new(pos, -6, 0.5, -6)
+		theme.transparency = 1 - pos
+		TransVal.Text = math.floor(pos * 100) .. "%"
+		MainFrame.BackgroundTransparency = theme.transparency
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		draggingSlider = false
+	end
+end)
+
+local PresetTitle = Instance.new("TextLabel", ThemeContent)
+PresetTitle.Size = UDim2.new(1, -10, 0, 20)
+PresetTitle.BackgroundTransparency = 1
+PresetTitle.Font = Enum.Font.GothamBold
+PresetTitle.Text = L("presets")
+PresetTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
+PresetTitle.TextSize = 12
+PresetTitle.TextXAlignment = Enum.TextXAlignment.Left
+
+local PresetGrid = Instance.new("Frame", ThemeContent)
+PresetGrid.Size = UDim2.new(1, -10, 0, 80)
+PresetGrid.BackgroundTransparency = 1
+PresetGrid.BorderSizePixel = 0
+
+local presets = {
+	{L("presetDark"), {bg = Color3.fromRGB(16, 20, 32), bgLight = Color3.fromRGB(16, 20, 32), bgLighter = Color3.fromRGB(255, 255, 255), border = Color3.fromRGB(235, 242, 255), accent = Color3.fromRGB(70, 200, 100)}},
+	{L("presetPurple"), {bg = Color3.fromRGB(34, 16, 56), bgLight = Color3.fromRGB(34, 16, 56), bgLighter = Color3.fromRGB(225, 200, 255), border = Color3.fromRGB(205, 170, 255), accent = Color3.fromRGB(180, 100, 255)}},
+	{L("presetRed"), {bg = Color3.fromRGB(52, 14, 18), bgLight = Color3.fromRGB(52, 14, 18), bgLighter = Color3.fromRGB(255, 205, 205), border = Color3.fromRGB(255, 160, 160), accent = Color3.fromRGB(255, 60, 60)}},
+	{L("presetBlue"), {bg = Color3.fromRGB(10, 24, 52), bgLight = Color3.fromRGB(10, 24, 52), bgLighter = Color3.fromRGB(200, 225, 255), border = Color3.fromRGB(160, 205, 255), accent = Color3.fromRGB(60, 150, 255)}},
+	{L("presetGreen"), {bg = Color3.fromRGB(10, 38, 26), bgLight = Color3.fromRGB(10, 38, 26), bgLighter = Color3.fromRGB(200, 255, 225), border = Color3.fromRGB(160, 255, 200), accent = Color3.fromRGB(80, 220, 120)}},
+	{L("presetPink"), {bg = Color3.fromRGB(52, 14, 38), bgLight = Color3.fromRGB(52, 14, 38), bgLighter = Color3.fromRGB(255, 205, 235), border = Color3.fromRGB(255, 170, 220), accent = Color3.fromRGB(255, 100, 180)}},
+}
+
+for i, preset in ipairs(presets) do
+	local col = (i - 1) % 3
+	local row = math.floor((i - 1) / 3)
+	createPresetBtn(PresetGrid, preset[1], preset[2], col * 0.333 + (col > 0 and 0.02 or 0), row * 40)
+end
+
+-- ============================================================
+-- ALT PROFİL ÇUBUĞU (SADECE KAFA GÖSTERİLİR)
+-- ============================================================
+local BottomBar = Instance.new("Frame", MainFrame)
+BottomBar.Size = UDim2.new(1, 0, 0, 50)
+BottomBar.Position = UDim2.new(0, 0, 1, -50)
+BottomBar.BackgroundColor3 = theme.bgLight
+BottomBar.BackgroundTransparency = 1
+BottomBar.BorderSizePixel = 0
+table.insert(themeElements, {obj = BottomBar, prop = "BackgroundColor3", key = "bgLight"})
+
+Instance.new("UICorner", BottomBar).CornerRadius = UDim.new(0, 12)
+local BottomFix = Instance.new("Frame", BottomBar)
+BottomFix.Size = UDim2.new(1, 0, 0, 12)
+BottomFix.Position = UDim2.new(0, 0, 0, 0)
+BottomFix.BackgroundColor3 = theme.bgLight
+BottomFix.BackgroundTransparency = 1
+BottomFix.BorderSizePixel = 0
+table.insert(themeElements, {obj = BottomFix, prop = "BackgroundColor3", key = "bgLight"})
+
+local BottomStroke = Instance.new("UIStroke", BottomBar)
+BottomStroke.Color = theme.border
+BottomStroke.Thickness = 1
+BottomStroke.Transparency = 1
+table.insert(themeElements, {obj = BottomStroke, prop = "Color", key = "border"})
+hairline(BottomBar, UDim2.new(1, -28, 0, 1), UDim2.new(0, 14, 0, 0))
+
+-- SADECE KAFA (HEADSHOT) GÖSTERİLİR
+local ProfileIcon = Instance.new("ImageLabel", BottomBar)
+ProfileIcon.BackgroundTransparency = 1
+ProfileIcon.Size = UDim2.new(0, 36, 0, 36)
+ProfileIcon.Position = UDim2.new(0, 10, 0.5, -18)
+ProfileIcon.Image = "https://www.roblox.com/headshot-thumbnail/image?userId="..targetUserId.."&width=420&height=420&format=png"
+Instance.new("UICorner", ProfileIcon).CornerRadius = UDim.new(1, 0)
+
+local ProfileStroke = Instance.new("UIStroke", ProfileIcon)
+ProfileStroke.Color = GLASS_WHITE
+ProfileStroke.Thickness = 1.5
+ProfileStroke.Transparency = 0.3
+
+local NameLabel = Instance.new("TextLabel", BottomBar)
+NameLabel.BackgroundTransparency = 1
+NameLabel.Position = UDim2.new(0, 54, 0, 6)
+NameLabel.Size = UDim2.new(0, 150, 0, 18)
+NameLabel.Font = Enum.Font.GothamBold
+NameLabel.Text = targetUserName
+NameLabel.TextColor3 = Color3.fromRGB(220, 200, 255)
+NameLabel.TextSize = 12
+NameLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+local CoinLabel = Instance.new("TextLabel", BottomBar)
+CoinLabel.BackgroundTransparency = 1
+CoinLabel.Position = UDim2.new(0, 54, 0, 24)
+CoinLabel.Size = UDim2.new(0, 120, 0, 16)
+CoinLabel.Font = Enum.Font.GothamBold
+CoinLabel.Text = L("coin") .. "0"
+CoinLabel.TextColor3 = Color3.fromRGB(255, 215, 0)
+CoinLabel.TextSize = 11
+CoinLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+local TimeLabel = Instance.new("TextLabel", BottomBar)
+TimeLabel.BackgroundTransparency = 1
+TimeLabel.Position = UDim2.new(1, -130, 0, 6)
+TimeLabel.Size = UDim2.new(0, 120, 0, 18)
+TimeLabel.Font = Enum.Font.GothamBold
+TimeLabel.Text = "00:00:00"
+TimeLabel.TextColor3 = Color3.fromRGB(200, 200, 210)
+TimeLabel.TextSize = 12
+TimeLabel.TextXAlignment = Enum.TextXAlignment.Right
+
+local LangStatus = Instance.new("TextLabel", BottomBar)
+LangStatus.BackgroundTransparency = 1
+LangStatus.Position = UDim2.new(1, -130, 0, 24)
+LangStatus.Size = UDim2.new(0, 120, 0, 16)
+LangStatus.Font = Enum.Font.Gotham
+LangStatus.Text = L("langStatus")
+LangStatus.TextColor3 = Color3.fromRGB(150, 150, 160)
+LangStatus.TextSize = 10
+LangStatus.TextXAlignment = Enum.TextXAlignment.Right
+
+-- ============================================================
+-- SÜRE SAYACI
+-- ============================================================
+task.spawn(function()
+	while task.wait(1) do
+		if getgenv().MM2FarmSession ~= mySession then break end
+		local diff = os.difftime(os.time(), startTime)
+		local h = math.floor(diff / 3600)
+		local m = math.floor((diff % 3600) / 60)
+		local s = diff % 60
+		TimeLabel.Text = string.format("%02d:%02d:%02d", h, m, s)
+		CoinLabel.Text = L("coin") .. tostring(totalCoins)
+	end
+end)
+
+-- ============================================================
+-- SÜRÜKLEME
+-- ============================================================
+local dragging = false
+local dragStart, startPos
+
+TopBar.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = MainFrame.Position
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+	end
+end)
+
+-- ============================================================
+-- OYUN MEKANİKLERİ & FARM MANTIĞI
+-- ============================================================
+local collectedCoins = {}
+local COIN_COOLDOWN = 3
+local isDead = false
+local roundActive = false
+
+local function isCoinValid(coin)
+	if getgenv().MM2FarmSession ~= mySession then return false end
+	if not coin or not coin.Parent then return false end
+	if not coin:FindFirstChild("TouchInterest") then return false end
+	if collectedCoins[coin] then
+		if tick() - collectedCoins[coin] < COIN_COOLDOWN then
+			return false
+		else
+			collectedCoins[coin] = nil
+		end
+	end
+	return true
+end
+
+local function get_nearest_coin()
+	local hrp = getHRP()
+	if not hrp then return nil, math.huge end
+	local closest, dist = nil, math.huge
+	for _, m in pairs(workspace:GetChildren()) do
+		if getgenv().MM2FarmSession ~= mySession then return nil, math.huge end
+		if m:FindFirstChild("CoinContainer") then
+			for _, coin in pairs(m.CoinContainer:GetChildren()) do
+				if coin:IsA("BasePart") and isCoinValid(coin) then
+					local d = (hrp.Position - coin.Position).Magnitude
+					if d < dist then
+						closest, dist = coin, d
+					end
+				end
+			end
+		end
+	end
+	return closest, dist
+end
+
+local RoundStart = ReplicatedStorage.Remotes.Gameplay.RoundStart
+local RoundEnd = ReplicatedStorage.Remotes.Gameplay.RoundEndFade
+local CoinCollected = ReplicatedStorage.Remotes.Gameplay.CoinCollected
+
+RoundStart.OnClientEvent:Connect(function()
+	if getgenv().MM2FarmSession ~= mySession then return end
+	roundActive = true
+	isDead = false
+	bag_full = false
+	farming = true
+	collectedCoins = {}
+	local hrp = getHRP()
+	if hrp then start_position = hrp.CFrame end
+end)
+
+RoundEnd.OnClientEvent:Connect(function()
+	if getgenv().MM2FarmSession ~= mySession then return end
+	roundActive = false
+	farming = false
+	local hrp = getHRP()
+	if start_position and hrp then hrp.CFrame = start_position end
+end)
+
+LocalPlayer.CharacterAdded:Connect(function(newChar)
+	if getgenv().MM2FarmSession ~= mySession then return end
+	isDead = false
+	farming = false
+	bag_full = false
+	local hum = newChar:WaitForChild("Humanoid", 3)
+	if hum then
+		hum.Died:Connect(function()
+			isDead = true
+			farming = false
+			bag_full = false
+		end)
+	end
+end)
+
+CoinCollected.OnClientEvent:Connect(function(_, current, max)
+	if getgenv().MM2FarmSession ~= mySession then return end
+	totalCoins = totalCoins + 1
+
+	if current >= max then
+		bag_full = true
+		farming = false
+	end
+
+	if current == max and not resetting and autoResetEnabled then
+		resetting = true
+		bag_full = true
+		farming = false
+		local hrp = getHRP()
+		if start_position and hrp then
+			local tween = TweenService:Create(hrp, TweenInfo.new(1.5, Enum.EasingStyle.Linear), {CFrame = start_position})
+			tween:Play()
+			tween.Completed:Wait()
+		end
+		task.wait(0.2)
+		if LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid") then
+			LocalPlayer.Character.Humanoid.Health = 0
+		end
+		task.wait(1)
+		resetting = false
+		bag_full = false
+	end
+end)
+
+local function tweenTo(hrp, targetPos)
+	if getgenv().MM2FarmSession ~= mySession or not hrp or not hrp.Parent or bag_full or not roundActive then return false end
+
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+	hrp.Velocity = Vector3.zero
+	hrp.RotVelocity = Vector3.zero
+
+	local distance = (hrp.Position - targetPos).Magnitude
+	local duration = distance / farmSpeed
+	if duration < 0.03 then duration = 0.03 end
+
+	local tween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), {CFrame = CFrame.new(targetPos)})
+	tween:Play()
+
+	while tween.PlaybackState == Enum.PlaybackState.Playing do
+		if getgenv().MM2FarmSession ~= mySession or not roundActive or not hrp or not hrp.Parent or bag_full then
+			tween:Cancel()
+			return false
+		end
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		task.wait()
+	end
+	return true
+end
+
+-- ============================================================
+-- FARM DÖNGÜSÜ
+-- ============================================================
+task.spawn(function()
+	while true do
+		task.wait(0.03)
+		if getgenv().MM2FarmSession ~= mySession then break end
+		if autoFarmEnabled and farming and not bag_full and not isDead and roundActive then
+			local hrp = getHRP()
+			if hrp and hrp.Parent then
+				local coin = get_nearest_coin()
+				if coin then
+					if undergroundMode then
+						local targetPos = Vector3.new(coin.Position.X, coin.Position.Y - 3.5, coin.Position.Z)
+						tweenTo(hrp, targetPos)
+
+						if firetouchinterest then
+							firetouchinterest(hrp, coin, 0)
+							firetouchinterest(hrp, coin, 1)
+						else
+							coin.CFrame = hrp.CFrame
+						end
+
+						if isCoinValid(coin) and roundActive then
+							collectedCoins[coin] = tick()
+						end
+					else
+						if tweenTo(hrp, coin.Position) then
+							if isCoinValid(coin) and roundActive then
+								collectedCoins[coin] = tick()
+							end
+						end
+					end
+				else
+					task.wait(0.2)
+				end
+			end
+		end
+	end
+end)
+
+-- ============================================================
+-- OYUN TOPBAR BUTONU
+-- ============================================================
+local playerGui = LocalPlayer:WaitForChild("PlayerGui")
+local gameTopbar = playerGui:WaitForChild("GameTopbar")
+local container = gameTopbar:WaitForChild("Container")
+
+if container:FindFirstChild("MenuToggleButton") then
+	container.MenuToggleButton:Destroy()
+end
+
+local buttonSize = 45
+local ToggleButton = Instance.new("TextButton")
+ToggleButton.Name = "MenuToggleButton"
+ToggleButton.Parent = container
+ToggleButton.Size = UDim2.new(0, buttonSize, 0, buttonSize)
+ToggleButton.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+ToggleButton.BackgroundTransparency = 0.82
+ToggleButton.Text = ""
+ToggleButton.AutoButtonColor = false
+
+if GuiService:IsTenFootInterface() then
+	ToggleButton.Visible = false
+end
+
+Instance.new("UICorner", ToggleButton).CornerRadius = UDim.new(1, 0)
+
+local BtnStroke = Instance.new("UIStroke", ToggleButton)
+BtnStroke.Color = Color3.fromRGB(255, 255, 255)
+BtnStroke.Thickness = 1.5
+BtnStroke.Transparency = 0.55
+
+local ToggleIcon = Instance.new("ImageLabel", ToggleButton)
+ToggleIcon.BackgroundTransparency = 1
+ToggleIcon.Size = UDim2.new(0, buttonSize - 16, 0, buttonSize - 16)
+ToggleIcon.Position = UDim2.new(0.5, -(buttonSize - 16)/2, 0.5, -(buttonSize - 16)/2)
+ToggleIcon.Image = "rbxassetid://83217542970502"
+
+local BLabel = Instance.new("TextLabel", ToggleButton)
+BLabel.BackgroundTransparency = 1
+BLabel.Size = UDim2.new(0, 16, 0, 16)
+BLabel.Position = UDim2.new(1, -16, 1, -16)
+BLabel.Font = Enum.Font.GothamBold
+BLabel.Text = "B"
+BLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+BLabel.TextSize = 22
+BLabel.TextXAlignment = Enum.TextXAlignment.Center
+BLabel.TextYAlignment = Enum.TextYAlignment.Center
+BLabel.Visible = UserInputService.KeyboardEnabled
+
+local isVisible = false
+MainFrame.Visible = false
+
+task.delay(2.2, function()
+	isVisible = true
+	MainFrame.Visible = true
+	setGlassBlur(true)
+end)
+
+task.spawn(function()
+	while true do
+		task.wait(0.1)
+		if getgenv().MM2FarmSession ~= mySession then break end
+		if isVisible then
+			local t1 = TweenService:Create(BtnStroke, TweenInfo.new(0.4), {Color = Color3.fromRGB(190, 215, 255), Transparency = 0.1})
+			t1:Play()
+			t1.Completed:Wait()
+			if getgenv().MM2FarmSession ~= mySession or not isVisible then break end
+			local t2 = TweenService:Create(BtnStroke, TweenInfo.new(0.4), {Color = Color3.fromRGB(255, 255, 255), Transparency = 0.55})
+			t2:Play()
+			t2.Completed:Wait()
+		else
+			task.wait(0.2)
+		end
+	end
+end)
+
+local function toggleMenu()
+	isVisible = not isVisible
+	MainFrame.Visible = isVisible
+	setGlassBlur(isVisible)
+end
+
+ToggleButton.MouseButton1Click:Connect(toggleMenu)
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then return end
+	if input.KeyCode == Enum.KeyCode.B then
+		toggleMenu()
+	end
+end)
