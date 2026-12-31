@@ -294,14 +294,19 @@ end
 
 local function startStabilization()
 	if stabilizeConnection then return end
+	local frozen = false
 	stabilizeConnection = RunService.Heartbeat:Connect(function()
 		if getgenv().MM2FarmSession ~= mySession then
 			stabilizeConnection:Disconnect()
 			stabilizeConnection = nil
 			return
 		end
-		if noclipEnabled or (autoFarmEnabled and farming) then
+		if autoFarmEnabled and farming then
 			stabilizeCharacter()
+			frozen = true
+		elseif frozen then
+			unStabilizeCharacter()
+			frozen = false
 		end
 	end)
 end
@@ -866,9 +871,7 @@ createToggle(MainContent, "AutoFarm", L("autoFarm"), function(state)
 	if state then
 		startStabilization()
 	else
-		if not noclipEnabled then
-			stopStabilization()
-		end
+		stopStabilization()
 	end
 end)
 
@@ -901,10 +904,19 @@ WarningLabel.TextXAlignment = Enum.TextXAlignment.Center
 -- ============================================================
 -- DİĞER SAYFA ELEMANLARI
 -- ============================================================
+local VirtualUser = game:GetService("VirtualUser")
+local afkConnection
+
 createToggle(MiscContent, "AntiAFK", L("antiAfk"), function(state)
+	if afkConnection then
+		afkConnection:Disconnect()
+		afkConnection = nil
+	end
 	if state then
-		pcall(function()
-			loadstring(game:HttpGet("https://raw.githubusercontent.com/nahsqn/scripts/refs/heads/main/antiafk"))()
+		afkConnection = LocalPlayer.Idled:Connect(function()
+			if getgenv().MM2FarmSession ~= mySession then return end
+			VirtualUser:CaptureController()
+			VirtualUser:ClickButton2(Vector2.new())
 		end)
 	end
 end)
@@ -912,7 +924,6 @@ end)
 createToggle(MiscContent, "Noclip", L("noclip"), function(state)
 	noclipEnabled = state
 	if state then
-		startStabilization()
 		noclipConnection = RunService.Stepped:Connect(function()
 			if getgenv().MM2FarmSession ~= mySession then return end
 			local char = LocalPlayer.Character
@@ -928,9 +939,6 @@ createToggle(MiscContent, "Noclip", L("noclip"), function(state)
 		if noclipConnection then
 			noclipConnection:Disconnect()
 			noclipConnection = nil
-		end
-		if not autoFarmEnabled then
-			stopStabilization()
 		end
 	end
 end)
@@ -1225,6 +1233,14 @@ local function get_nearest_coin()
 	return closest, dist
 end
 
+-- Script tur ortasında çalıştırıldıysa hemen başla
+if get_nearest_coin() then
+	roundActive = true
+	farming = true
+	local hrp = getHRP()
+	if hrp then start_position = hrp.CFrame end
+end
+
 local RoundStart = ReplicatedStorage.Remotes.Gameplay.RoundStart
 local RoundEnd = ReplicatedStorage.Remotes.Gameplay.RoundEndFade
 local CoinCollected = ReplicatedStorage.Remotes.Gameplay.CoinCollected
@@ -1245,7 +1261,7 @@ RoundEnd.OnClientEvent:Connect(function()
 	roundActive = false
 	farming = false
 	local hrp = getHRP()
-	if start_position and hrp then hrp.CFrame = start_position end
+	if autoFarmEnabled and start_position and hrp then hrp.CFrame = start_position end
 end)
 
 LocalPlayer.CharacterAdded:Connect(function(newChar)
@@ -1308,7 +1324,7 @@ local function tweenTo(hrp, targetPos)
 	tween:Play()
 
 	while tween.PlaybackState == Enum.PlaybackState.Playing do
-		if getgenv().MM2FarmSession ~= mySession or not roundActive or not hrp or not hrp.Parent or bag_full then
+		if getgenv().MM2FarmSession ~= mySession or not roundActive or not hrp or not hrp.Parent or bag_full or not autoFarmEnabled then
 			tween:Cancel()
 			return false
 		end
